@@ -7,6 +7,7 @@ import {
   ClipboardList,
   FilePlus2,
   LayoutDashboard,
+  LocateFixed,
   LogOut,
   MapPin,
   Menu,
@@ -19,7 +20,7 @@ import { useAuth } from '../context/AuthContext'
 import { BackendWakeBanner } from './LoadingState'
 
 export default function Layout({ title, subtitle, children }) {
-  const { user, logout } = useAuth()
+  const { user, logout, userLocation, locationStatus, requestLocationAccess } = useAuth()
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [unreadCount, setUnreadCount] = useState(0)
@@ -195,6 +196,33 @@ export default function Layout({ title, subtitle, children }) {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {locationStatus !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={requestLocationAccess}
+                title={
+                  userLocation
+                    ? `GPS synced: ${userLocation.latitude}, ${userLocation.longitude}`
+                    : 'Click to grant GPS location access'
+                }
+                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                  locationStatus === 'granted' && userLocation
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : locationStatus === 'denied'
+                      ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <LocateFixed className="h-3.5 w-3.5" />
+                {locationStatus === 'requesting'
+                  ? 'Locating...'
+                  : locationStatus === 'granted' && userLocation
+                    ? 'Location Active'
+                    : locationStatus === 'denied'
+                      ? 'Allow Location'
+                      : 'Enable GPS'}
+              </button>
+            )}
             {user?.role === 'CITIZEN' && (
               <Link
                 to="/citizen/submit"

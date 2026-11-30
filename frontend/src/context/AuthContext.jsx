@@ -2,6 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import api from '../api/client'
 
 const AuthContext = createContext(null)
+const LOCATION_STORAGE_KEY = 'civicmind_user_location'
+
+function readStoredLocation() {
+  try {
+    const raw = sessionStorage.getItem(LOCATION_STORAGE_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -14,6 +24,43 @@ export function AuthProvider({ children }) {
     }
   })
   const [loading, setLoading] = useState(Boolean(localStorage.getItem('civicmind_access')))
+  const [userLocation, setUserLocation] = useState(readStoredLocation)
+  const [locationStatus, setLocationStatus] = useState(() =>
+    readStoredLocation() ? 'granted' : 'idle',
+  )
+
+  const requestLocationAccess = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationStatus('unsupported')
+      return Promise.resolve(null)
+    }
+    setLocationStatus('requesting')
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = {
+            latitude: Number(pos.coords.latitude.toFixed(6)),
+            longitude: Number(pos.coords.longitude.toFixed(6)),
+            accuracy: Math.round(pos.coords.accuracy || 0),
+            updatedAt: new Date().toISOString(),
+          }
+          try {
+            sessionStorage.setItem(LOCATION_STORAGE_KEY, JSON.stringify(coords))
+          } catch {
+            // Ignore storage quota errors
+          }
+          setUserLocation(coords)
+          setLocationStatus('granted')
+          resolve(coords)
+        },
+        () => {
+          setLocationStatus('denied')
+          resolve(null)
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      )
+    })
+  }, [])
 
   const persistSession = useCallback((data) => {
     localStorage.setItem('civicmind_access', data.access)
@@ -26,7 +73,14 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('civicmind_access')
     localStorage.removeItem('civicmind_refresh')
     localStorage.removeItem('civicmind_user')
+    try {
+      sessionStorage.removeItem(LOCATION_STORAGE_KEY)
+    } catch {
+      // Ignore storage errors
+    }
     setUser(null)
+    setUserLocation(null)
+    setLocationStatus('idle')
   }, [])
 
   const refreshProfile = useCallback(async () => {
@@ -40,12 +94,15 @@ export function AuthProvider({ children }) {
       const res = await api.get('/auth/me/')
       localStorage.setItem('civicmind_user', JSON.stringify(res.data))
       setUser(res.data)
+      if (!readStoredLocation()) {
+        requestLocationAccess()
+      }
     } catch {
       clearSession()
     } finally {
       setLoading(false)
     }
-  }, [clearSession])
+  }, [clearSession, requestLocationAccess])
 
   useEffect(() => {
     refreshProfile()
@@ -60,12 +117,15 @@ export function AuthProvider({ children }) {
   const login = async ({ identifier, password, expected_role }) => {
     const res = await api.post('/auth/login/', { identifier, password, expected_role })
     persistSession(res.data)
+    // Prompt for location access immediately upon login without blocking navigation
+    requestLocationAccess()
     return res.data.user
   }
 
   const register = async (payload) => {
     const res = await api.post('/auth/register/', payload)
     persistSession(res.data)
+    requestLocationAccess()
     return res.data.user
   }
 
@@ -81,7 +141,19 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshProfile }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        login,
+        register,
+        logout,
+        refreshProfile,
+        userLocation,
+        locationStatus,
+        requestLocationAccess,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   )

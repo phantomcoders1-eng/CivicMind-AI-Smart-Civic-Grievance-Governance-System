@@ -1,17 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertCircle, Bot, Camera, Clock, Compass, LocateFixed, Sparkles } from 'lucide-react'
+import {
+  AlertCircle,
+  Bot,
+  Camera,
+  Clock,
+  Compass,
+  LocateFixed,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Video,
+  X,
+} from 'lucide-react'
 import api from '../api/client'
 import CivicMap from '../components/CivicMap'
 import Layout from '../components/Layout'
 import { PriorityBadge } from '../components/StatusBadge'
+import { useAuth } from '../context/AuthContext'
 
 function formatApiError(err, fallback) {
   if (err.response?.status === 401) {
     return 'Your session expired or is not authenticated. Please sign in again.'
   }
   if (err.response?.status === 413) {
-    return 'Uploaded image is too large for the server. Please select a smaller photo.'
+    return 'Captured image is too large for the server. Please retake the photo.'
   }
   const data = err.response?.data
   if (!data) return err.message || fallback
@@ -29,87 +42,199 @@ function formatApiError(err, fallback) {
   return fieldMsgs.length ? fieldMsgs.join(' | ') : fallback
 }
 
-async function compressImageIfNeeded(file) {
-  if (!file || file.size <= 1.5 * 1024 * 1024) return file
-  return new Promise((resolve) => {
-    const img = new Image()
-    const url = URL.createObjectURL(file)
-    img.onload = () => {
-      URL.revokeObjectURL(url)
-      const maxDim = 1600
-      let { width, height } = img
-      if (width > maxDim || height > maxDim) {
-        const scale = Math.min(maxDim / width, maxDim / height)
-        width = Math.round(width * scale)
-        height = Math.round(height * scale)
-      }
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      ctx.drawImage(img, 0, 0, width, height)
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) return resolve(file)
-          const safeName = file.name.replace(/\.[^.]+$/, '') + '.jpg'
-          resolve(new File([blob], safeName, { type: 'image/jpeg' }))
-        },
-        'image/jpeg',
-        0.82,
-      )
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      resolve(file)
-    }
-    img.src = url
-  })
-}
-
 export default function SubmitComplaintPage() {
   const navigate = useNavigate()
+  const { userLocation, locationStatus, requestLocationAccess } = useAuth()
   const [categories, setCategories] = useState([])
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [address, setAddress] = useState('')
   const [landmark, setLandmark] = useState('')
-  const [latitude, setLatitude] = useState(12.9716)
-  const [longitude, setLongitude] = useState(77.5946)
+  const [latitude, setLatitude] = useState(() => userLocation?.latitude ?? 12.9716)
+  const [longitude, setLongitude] = useState(() => userLocation?.longitude ?? 77.5946)
   const [imageFile, setImageFile] = useState(null)
   const [imagePreview, setImagePreview] = useState(null)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [cameraStarting, setCameraStarting] = useState(false)
+  const [cameraReady, setCameraReady] = useState(false)
+  const [facingMode, setFacingMode] = useState('environment')
+  const [cameraError, setCameraError] = useState('')
   const [aiPreview, setAiPreview] = useState(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [timestampStr] = useState(() => new Date().toLocaleString())
 
+  const hasManualCoordsRef = useRef(false)
+  const videoRef = useRef(null)
+  const streamRef = useRef(null)
+  const previewUrlRef = useRef(null)
+
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null
+    }
+    setCameraReady(false)
+  }, [])
+
   useEffect(() => {
     api.get('/categories/').then((r) => setCategories(r.data.results || r.data)).catch(() => {})
   }, [])
 
-  const detectGPS = () => {
+  useEffect(() => {
+    if (userLocation && !hasManualCoordsRef.current) {
+      setLatitude(userLocation.latitude)
+      setLongitude(userLocation.longitude)
+    }
+  }, [userLocation])
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream()
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current)
+      }
+    }
+  }, [stopCameraStream])
+
+  const startCamera = useCallback(
+    async (mode = facingMode) => {
+      setCameraError('')
+      setError('')
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Live camera is not supported in this browser or requires localhost/HTTPS.')
+        return
+      }
+
+      stopCameraStream()
+      setCameraOpen(true)
+      setCameraStarting(true)
+
+      try {
+        let stream
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false,
+          })
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+        }
+
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play().catch(() => {})
+        }
+        setCameraReady(true)
+      } catch (err) {
+        stopCameraStream()
+        setCameraOpen(false)
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+          setCameraError('Camera permission denied. Please allow camera access in your browser settings.')
+        } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+          setCameraError('No camera device detected on this system.')
+        } else {
+          setCameraError('Unable to access live camera. Check camera permissions and ensure no other app is using it.')
+        }
+      } finally {
+        setCameraStarting(false)
+      }
+    },
+    [facingMode, stopCameraStream],
+  )
+
+  useEffect(() => {
+    if (cameraOpen && streamRef.current && videoRef.current && !videoRef.current.srcObject) {
+      videoRef.current.srcObject = streamRef.current
+      videoRef.current.play().catch(() => {})
+    }
+  }, [cameraOpen])
+
+  const closeCamera = () => {
+    stopCameraStream()
+    setCameraOpen(false)
+  }
+
+  const switchCamera = () => {
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment'
+    setFacingMode(nextMode)
+    startCamera(nextMode)
+  }
+
+  const capturePhoto = () => {
+    const video = videoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera feed is still initializing. Please wait a moment and try again.')
+      return
+    }
+
+    const maxDim = 1600
+    let width = video.videoWidth
+    let height = video.videoHeight
+    if (width > maxDim || height > maxDim) {
+      const scale = Math.min(maxDim / width, maxDim / height)
+      width = Math.round(width * scale)
+      height = Math.round(height * scale)
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(video, 0, 0, width, height)
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          setCameraError('Failed to capture photo frame. Please try again.')
+          return
+        }
+        const capturedFile = new File([blob], `civic_live_${Date.now()}.jpg`, {
+          type: 'image/jpeg',
+        })
+        if (previewUrlRef.current) {
+          URL.revokeObjectURL(previewUrlRef.current)
+        }
+        const previewUrl = URL.createObjectURL(capturedFile)
+        previewUrlRef.current = previewUrl
+        setImageFile(capturedFile)
+        setImagePreview(previewUrl)
+        setCameraError('')
+        closeCamera()
+      },
+      'image/jpeg',
+      0.85,
+    )
+  }
+
+  const clearCapturedPhoto = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = null
+    }
+    setImageFile(null)
+    setImagePreview(null)
+  }
+
+  const detectGPS = async () => {
     if (!navigator.geolocation) {
       setError('Geolocation is not supported by your browser. Click the map to select location.')
       return
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLatitude(Number(pos.coords.latitude.toFixed(6)))
-        setLongitude(Number(pos.coords.longitude.toFixed(6)))
-      },
-      () => {
-        setError('Unable to fetch GPS automatically. Click anywhere on the map to pin location.')
-      },
-    )
-  }
-
-  const handleImageChange = async (e) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      const processed = await compressImageIfNeeded(file)
-      setImageFile(processed)
-      setImagePreview(URL.createObjectURL(processed))
+    setError('')
+    hasManualCoordsRef.current = false
+    const coords = await requestLocationAccess()
+    if (coords) {
+      setLatitude(coords.latitude)
+      setLongitude(coords.longitude)
+    } else {
+      setError('Unable to fetch GPS automatically. Click anywhere on the map to pin location.')
     }
   }
 
@@ -183,7 +308,7 @@ export default function SubmitComplaintPage() {
   return (
     <Layout
       title="Report a Civic Issue"
-      subtitle="Submit detailed grievance data with GPS coordinates and photo evidence for AI-assisted routing."
+      subtitle="Submit detailed grievance data with live-captured photo evidence and GPS coordinates for AI-assisted routing."
     >
       <div className="grid lg:grid-cols-12 gap-6">
         <form
@@ -250,18 +375,115 @@ export default function SubmitComplaintPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Upload Photograph</label>
-              <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
-                <Camera className="h-4 w-4 text-indigo-600" />
-                <span>{imageFile ? imageFile.name : 'Choose Photo (JPG/PNG)'}</span>
-                <input type="file" accept="image/*" onChange={handleImageChange} className="hidden" />
-              </label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Live Photo Capture</label>
+              {!cameraOpen ? (
+                <button
+                  type="button"
+                  onClick={() => startCamera()}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-dashed border-indigo-300 bg-indigo-50/60 hover:bg-indigo-100/70 text-xs font-semibold text-indigo-700 cursor-pointer transition-colors"
+                >
+                  <Camera className="h-4 w-4 text-indigo-600" />
+                  <span>{imageFile ? 'Retake Live Photo' : 'Open Live Camera'}</span>
+                </button>
+              ) : (
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700">
+                  <span className="flex items-center gap-1.5">
+                    <Video className="h-4 w-4" />
+                    {cameraStarting ? 'Starting camera...' : 'Live Camera Active'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closeCamera}
+                    className="text-slate-600 hover:text-rose-600 cursor-pointer"
+                    title="Close camera"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {imagePreview && (
-            <div className="rounded-xl overflow-hidden border border-slate-200 max-h-52">
-              <img src={imagePreview} alt="Complaint preview" className="w-full h-48 object-cover" />
+          {cameraError && (
+            <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{cameraError}</span>
+            </div>
+          )}
+
+          {cameraOpen && (
+            <div className="rounded-xl overflow-hidden border border-slate-300 bg-slate-950 shadow-sm">
+              <div className="relative">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-64 object-cover bg-slate-950"
+                />
+                <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold tracking-wide uppercase">
+                  <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                  Live
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-slate-900 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={switchCamera}
+                  disabled={cameraStarting}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Flip Camera
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeCamera}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={capturePhoto}
+                    disabled={!cameraReady || cameraStarting}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Capture Photo
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {imagePreview && !cameraOpen && (
+            <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+              <img src={imagePreview} alt="Live captured complaint preview" className="w-full h-52 object-cover" />
+              <div className="flex items-center justify-between px-3 py-2 bg-white border-t border-slate-200 text-xs">
+                <span className="text-slate-600 font-medium truncate">
+                  Captured: {imageFile?.name}
+                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startCamera()}
+                    className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Retake
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearCapturedPhoto}
+                    className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -297,6 +519,11 @@ export default function SubmitComplaintPage() {
               <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                 <Compass className="h-3.5 w-3.5 text-indigo-600" />
                 GPS Coordinates (Click map to pin or auto-detect)
+                {locationStatus === 'granted' && userLocation && (
+                  <span className="ml-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                    Auto-synced
+                  </span>
+                )}
               </label>
               <button
                 type="button"
@@ -316,7 +543,10 @@ export default function SubmitComplaintPage() {
                   step="any"
                   required
                   value={latitude}
-                  onChange={(e) => setLatitude(e.target.value === '' ? '' : Number(e.target.value))}
+                  onChange={(e) => {
+                    hasManualCoordsRef.current = true
+                    setLatitude(e.target.value === '' ? '' : Number(e.target.value))
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
                 />
               </div>
@@ -327,7 +557,10 @@ export default function SubmitComplaintPage() {
                   step="any"
                   required
                   value={longitude}
-                  onChange={(e) => setLongitude(e.target.value === '' ? '' : Number(e.target.value))}
+                  onChange={(e) => {
+                    hasManualCoordsRef.current = true
+                    setLongitude(e.target.value === '' ? '' : Number(e.target.value))
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
                 />
               </div>
@@ -338,6 +571,7 @@ export default function SubmitComplaintPage() {
               height="240px"
               selectedPosition={{ latitude, longitude }}
               onPickPosition={({ latitude: lat, longitude: lon }) => {
+                hasManualCoordsRef.current = true
                 setLatitude(lat)
                 setLongitude(lon)
               }}

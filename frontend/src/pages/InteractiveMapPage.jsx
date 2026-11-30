@@ -8,7 +8,7 @@ import { BackendWakeBanner } from '../components/LoadingState'
 import { useAuth } from '../context/AuthContext'
 
 export default function InteractiveMapPage() {
-  const { user } = useAuth()
+  const { user, userLocation } = useAuth()
   const [markers, setMarkers] = useState([])
   const [categories, setCategories] = useState([])
   const [category, setCategory] = useState('')
@@ -83,7 +83,12 @@ export default function InteractiveMapPage() {
         </div>
       </div>
 
-      <CivicMap markers={markers} height="560px" zoom={12} />
+      <CivicMap
+        markers={markers}
+        center={userLocation ? [userLocation.latitude, userLocation.longitude] : [12.9716, 77.5946]}
+        height="560px"
+        zoom={12}
+      />
 
       <div className="flex flex-wrap gap-4 text-xs text-slate-600 bg-white rounded-xl border border-slate-200 px-4 py-3">
         <span className="font-semibold text-slate-800">Priority Marker Legend:</span>
