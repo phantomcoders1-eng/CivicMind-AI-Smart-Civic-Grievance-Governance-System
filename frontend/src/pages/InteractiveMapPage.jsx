@@ -85,7 +85,7 @@ export default function InteractiveMapPage() {
 
       <CivicMap
         markers={markers}
-        center={userLocation ? [userLocation.latitude, userLocation.longitude] : [12.9716, 77.5946]}
+        center={userLocation ? [userLocation.latitude, userLocation.longitude] : [26.4499, 80.3319]}
         height="560px"
         zoom={12}
       />

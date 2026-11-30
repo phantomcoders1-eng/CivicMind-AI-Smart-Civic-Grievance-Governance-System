@@ -36,7 +36,7 @@ function MapClickHandler({ onPick }) {
 
 export default function CivicMap({
   markers = [],
-  center = [12.9716, 77.5946],
+  center = [26.4499, 80.3319],
   zoom = 12,
   height = '420px',
   pickerMode = false,
