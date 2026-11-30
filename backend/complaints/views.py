@@ -315,7 +315,9 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         complaint = self.get_object()
         new_status = request.data.get("status")
         remarks = (request.data.get("remarks") or "").strip()
-        before_image = request.FILES.get("before_image")
+        before_image = request.FILES.get("before_image") or (
+            complaint.image.name if complaint.image else None
+        )
         after_image = request.FILES.get("after_image")
 
         valid_statuses = {choice[0] for choice in Complaint.Status.choices}

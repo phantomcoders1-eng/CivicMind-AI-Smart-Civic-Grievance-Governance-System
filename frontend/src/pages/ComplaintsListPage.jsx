@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Filter, Search } from 'lucide-react'
+import { Filter, LocateFixed, Search } from 'lucide-react'
 import api from '../api/client'
 import Layout from '../components/Layout'
 import { PriorityBadge, StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../context/AuthContext'
+import { distanceKm, formatDistance } from '../utils/geo'
 
 const STATUS_OPTIONS = [
   'SUBMITTED',
@@ -18,7 +19,7 @@ const STATUS_OPTIONS = [
 ]
 
 export default function ComplaintsListPage() {
-  const { user } = useAuth()
+  const { user, userLocation, requestLocationAccess } = useAuth()
   const [complaints, setComplaints] = useState([])
   const [categories, setCategories] = useState([])
   const [search, setSearch] = useState('')
@@ -26,7 +27,17 @@ export default function ComplaintsListPage() {
   const [priority, setPriority] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [scope, setScope] = useState('assigned')
+  const [sortNearest, setSortNearest] = useState(false)
   const [loading, setLoading] = useState(true)
+
+  const displayedComplaints = useMemo(() => {
+    if (!sortNearest || !userLocation) return complaints
+    return [...complaints].sort((a, b) => {
+      const da = distanceKm(userLocation.latitude, userLocation.longitude, a.latitude, a.longitude) ?? Infinity
+      const db = distanceKm(userLocation.latitude, userLocation.longitude, b.latitude, b.longitude) ?? Infinity
+      return da - db
+    })
+  }, [complaints, sortNearest, userLocation])
 
   useEffect(() => {
     api.get('/categories/').then((r) => setCategories(r.data.results || r.data)).catch(() => {})
@@ -123,6 +134,26 @@ export default function ComplaintsListPage() {
                 <option value="department">Entire Department</option>
               </select>
             )}
+
+            <button
+              type="button"
+              onClick={async () => {
+                if (!userLocation) {
+                  const coords = await requestLocationAccess()
+                  if (coords) setSortNearest(true)
+                } else {
+                  setSortNearest((v) => !v)
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                sortNearest && userLocation
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <LocateFixed className="h-3.5 w-3.5" />
+              {sortNearest && userLocation ? 'Nearest First' : 'Sort by Nearest'}
+            </button>
           </div>
         </div>
 
@@ -147,14 +178,27 @@ export default function ComplaintsListPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {complaints.map((c) => (
+                  {displayedComplaints.map((c) => {
+                    const distText = userLocation
+                      ? formatDistance(
+                          distanceKm(userLocation.latitude, userLocation.longitude, c.latitude, c.longitude),
+                        )
+                      : null
+                    return (
                     <tr key={c.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3.5 font-mono font-bold text-indigo-700 whitespace-nowrap">
                         {c.complaint_id}
                       </td>
                       <td className="px-4 py-3.5 max-w-xs">
                         <p className="font-semibold text-slate-900 truncate">{c.title}</p>
-                        <p className="text-slate-500 truncate mt-0.5">{c.address}</p>
+                        <p className="text-slate-500 truncate mt-0.5">
+                          {c.address}
+                          {distText && (
+                            <span className="ml-2 text-[10px] font-semibold text-emerald-700">
+                              &bull; {distText}
+                            </span>
+                          )}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <span className="text-slate-800 font-medium">{c.category_name || '—'}</span>
@@ -183,7 +227,8 @@ export default function ComplaintsListPage() {
                         </Link>
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

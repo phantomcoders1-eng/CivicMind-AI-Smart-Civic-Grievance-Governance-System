@@ -14,12 +14,14 @@ import {
 import api from '../api/client'
 import CivicMap from '../components/CivicMap'
 import Layout from '../components/Layout'
+import LivePhotoCapture from '../components/LivePhotoCapture'
 import { PriorityBadge, StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../context/AuthContext'
+import { distanceKm, formatDistance } from '../utils/geo'
 
 export default function ComplaintDetailPage() {
   const { id } = useParams()
-  const { user } = useAuth()
+  const { user, userLocation } = useAuth()
   const [complaint, setComplaint] = useState(null)
   const [departments, setDepartments] = useState([])
   const [officers, setOfficers] = useState([])
@@ -33,7 +35,6 @@ export default function ComplaintDetailPage() {
   const [showRejectBox, setShowRejectBox] = useState(false)
   const [nextStatus, setNextStatus] = useState('IN_PROGRESS')
   const [remarks, setRemarks] = useState('')
-  const [beforeImg, setBeforeImg] = useState(null)
   const [afterImg, setAfterImg] = useState(null)
 
   // Admin assign form
@@ -98,11 +99,9 @@ export default function ComplaintDetailPage() {
       const fd = new FormData()
       fd.append('status', nextStatus)
       fd.append('remarks', remarks)
-      if (beforeImg) fd.append('before_image', beforeImg)
       if (afterImg) fd.append('after_image', afterImg)
       await api.post(`/complaints/${id}/update_status/`, fd)
       setRemarks('')
-      setBeforeImg(null)
       setAfterImg(null)
       setMessage('Status and inspection log updated.')
       await loadComplaint()
@@ -241,11 +240,23 @@ export default function ComplaintDetailPage() {
 
             {/* Map Location */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
                   <MapPin className="h-4 w-4 text-indigo-600" />
                   Geospatial Coordinates ({complaint.latitude}, {complaint.longitude})
                 </h3>
+                {userLocation && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+                    {formatDistance(
+                      distanceKm(
+                        userLocation.latitude,
+                        userLocation.longitude,
+                        complaint.latitude,
+                        complaint.longitude,
+                      ),
+                    )}
+                  </span>
+                )}
               </div>
               <CivicMap
                 height="260px"
@@ -432,25 +443,38 @@ export default function ComplaintDetailPage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Before Photo</label>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => setBeforeImg(e.target.files?.[0] || null)}
-                        className="text-[11px] w-full"
-                      />
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Before Photo (From Complaint)
+                      </label>
+                      {complaint.image ? (
+                        <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                          <img
+                            src={complaint.image}
+                            alt="Original complaint before photo"
+                            className="w-full h-32 object-cover"
+                          />
+                          <p className="px-3 py-1.5 text-[11px] text-slate-600 bg-white border-t border-slate-200">
+                            Automatically linked from citizen&apos;s complaint photo
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-500">
+                          No photo was submitted with the original complaint.
+                        </div>
+                      )}
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">After Photo</label>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => setAfterImg(e.target.files?.[0] || null)}
-                        className="text-[11px] w-full"
-                      />
-                    </div>
+
+                    <LivePhotoCapture
+                      label="After Photo (Live Capture)"
+                      buttonLabel="Capture After Photo Live"
+                      retakeLabel="Retake After Photo"
+                      captureFilenamePrefix="officer_after"
+                      file={afterImg}
+                      onChange={setAfterImg}
+                      compact
+                    />
                   </div>
 
                   <button

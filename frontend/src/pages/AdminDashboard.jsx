@@ -15,6 +15,7 @@ import {
 import api from '../api/client'
 import Layout from '../components/Layout'
 import { DashboardSkeleton } from '../components/LoadingState'
+import LocationBanner from '../components/LocationBanner'
 
 export default function AdminDashboard() {
   const [analytics, setAnalytics] = useState(null)
@@ -46,6 +47,8 @@ export default function AdminDashboard() {
         <DashboardSkeleton cards={5} />
       ) : (
       <div className="space-y-6">
+        <LocationBanner label="Admin Live GPS Location" />
+
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">

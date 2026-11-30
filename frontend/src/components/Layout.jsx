@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import {
   Bell,
@@ -24,6 +24,14 @@ export default function Layout({ title, subtitle, children }) {
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [unreadCount, setUnreadCount] = useState(0)
+  const autoRequestedGeoRef = useRef(false)
+
+  useEffect(() => {
+    if (user && locationStatus === 'idle' && !autoRequestedGeoRef.current) {
+      autoRequestedGeoRef.current = true
+      requestLocationAccess()
+    }
+  }, [user, locationStatus, requestLocationAccess])
 
   useEffect(() => {
     let active = true
@@ -205,7 +213,7 @@ export default function Layout({ title, subtitle, children }) {
                     ? `GPS synced: ${userLocation.latitude}, ${userLocation.longitude}`
                     : 'Click to grant GPS location access'
                 }
-                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
                   locationStatus === 'granted' && userLocation
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                     : locationStatus === 'denied'
